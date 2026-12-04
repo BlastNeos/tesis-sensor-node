@@ -41,8 +41,19 @@ Los pines deben confirmarse contra la placa fisica antes de cablear.
 Copiar `include/Secrets.example.h` como `include/Secrets.h` y completar las
 credenciales Wi-Fi/MQTT locales.
 
-El broker se configura en `include/AppConfig.h`. Durante desarrollo debe ser
-la IP LAN de la PC que ejecuta Mosquitto, nunca `localhost`.
+Configurar `Secrets::MQTT_HOST` en `include/Secrets.h`. El ejemplo usa
+`raspberrypi.local`. También se puede indicar una IPv4 explícita. El puerto
+MQTT es 1883.
+
+Con un nombre `.local`, el ESP32 inicia mDNS después de conectarse a Wi-Fi y
+vuelve a consultar la IPv4 antes de cada intento de conexión MQTT. Al perder Wi-Fi
+cierra el socket y reinicia mDNS cuando vuelve a conectarse. Primero consulta
+con ESPmDNS durante hasta 2 segundos. Si no obtiene una respuesta, usa el
+resolvedor mDNS de lwIP, con el tiempo de espera de Arduino ESP32 (15 segundos)
+y la caché sujeta al TTL de la respuesta. La apertura TCP tiene un límite de
+2 segundos. Si falla la resolución, el acceso TCP o la conexión MQTT, el
+siguiente intento usa la espera progresiva existente de 1 a 30 segundos más un
+pequeño margen aleatorio.
 
 ## Compilacion
 
@@ -52,6 +63,7 @@ Desde la raiz del repositorio:
 python -m platformio run -d firmware/esp32-bme280
 ```
 
-La prueba con hardware se realizara cuando el BME280 fisico este disponible.
-Hasta entonces, el objetivo es mantener el firmware compilable y alineado con
-el contrato del mock.
+En el monitor serie a 115200 baudios, verificar la conexión a Wi-Fi, el
+resultado de mDNS, la conexión MQTT y una publicación del BME280. Una conexión
+MQTT exitosa confirma que el ESP32 alcanzó la dirección anunciada por la
+Raspberry Pi. Reiniciar el ESP32 y repetir la verificación.

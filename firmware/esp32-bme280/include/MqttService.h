@@ -13,6 +13,7 @@ class MqttService {
   bool publishMeasurement(const String& payload);
 
  private:
+  bool resolveBroker(IPAddress& brokerIp);
   void attemptConnection();
   void publishStatus(const char* status);
   void scheduleNextAttempt();
@@ -24,6 +25,8 @@ class MqttService {
   String sensorTopic_;
   String statusTopic_;
 
+  bool mdnsStarted_ = false;
+  bool hasConnected_ = false;
   uint32_t backoffMs_ = 0;
   uint32_t nextAttemptAtMs_ = 0;
   uint32_t lastHeartbeatAtMs_ = 0;

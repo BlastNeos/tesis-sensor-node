@@ -14,6 +14,8 @@ inline constexpr char SENSOR_UID[] = "bme280-01";
 inline constexpr char MQTT_CLIENT_ID[] = "esp32-bme280-lit-cordoba-01";
 
 inline constexpr uint16_t MQTT_PORT = 1883;
+inline constexpr uint32_t MDNS_QUERY_TIMEOUT_MS = 2'000;
+inline constexpr int32_t MQTT_TCP_CONNECT_TIMEOUT_MS = 2'000;
 
 // Contrato MQTT ambiental.
 inline constexpr char SENSOR_TOPIC_PREFIX[] = "meteo/sensor/";

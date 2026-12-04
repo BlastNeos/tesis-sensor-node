@@ -1,5 +1,7 @@
 #include "MqttService.h"
 
+#include <ESPmDNS.h>
+
 #include <cstring>
 
 #include "AppConfig.h"
@@ -10,7 +12,7 @@ void MqttService::begin(const String& lastWillPayload) {
   sensorTopic_ = String(AppConfig::SENSOR_TOPIC_PREFIX) + AppConfig::NODE_ID;
   statusTopic_ = String(AppConfig::STATUS_TOPIC_PREFIX) + AppConfig::NODE_ID;
 
-  mqttClient_.begin(Secrets::MQTT_HOST, AppConfig::MQTT_PORT, networkClient_);
+  mqttClient_.begin(networkClient_);
   mqttClient_.setOptions(30, false, 2'000);  // keepalive, sesión persistente, timeout
 
   // El broker publicará este mensaje si el ESP32 desaparece sin desconectarse bien.
@@ -20,14 +22,21 @@ void MqttService::begin(const String& lastWillPayload) {
 }
 
 void MqttService::loop(bool networkAvailable) {
-  mqttClient_.loop();
-
   if (!networkAvailable) {
+    // Cerrar el socket sin enviar MQTT DISCONNECT para conservar el LWT.
+    networkClient_.stop();
+    if (mdnsStarted_) {
+      MDNS.end();
+      mdnsStarted_ = false;
+    }
+    resetBackoff();
     return;
   }
 
+  mqttClient_.loop();
+
   if (!mqttClient_.connected()) {
-    if (millis() >= nextAttemptAtMs_) {
+    if (static_cast<int32_t>(millis() - nextAttemptAtMs_) >= 0) {
       attemptConnection();
     }
     return;
@@ -67,21 +76,76 @@ bool MqttService::publishMeasurement(const String& payload) {
   return published;
 }
 
-void MqttService::attemptConnection() {
-  Serial.printf("[MQTT] Conectando a %s:%u...\n", Secrets::MQTT_HOST,
-                AppConfig::MQTT_PORT);
+bool MqttService::resolveBroker(IPAddress& brokerIp) {
+  if (brokerIp.fromString(Secrets::MQTT_HOST) && !(brokerIp == IPAddress())) {
+    return true;
+  }
 
+  String host = Secrets::MQTT_HOST;
+  host.toLowerCase();
+  if (host.length() <= 6 || !host.endsWith(".local")) {
+    Serial.println("[MQTT] MQTT_HOST debe ser un nombre .local o una IPv4 válida.");
+    return false;
+  }
+
+  if (!mdnsStarted_) {
+    if (!MDNS.begin(AppConfig::MQTT_CLIENT_ID)) {
+      MDNS.end();
+      Serial.println("[mDNS] Falló la inicialización.");
+      return false;
+    }
+    mdnsStarted_ = true;
+    Serial.println("[mDNS] Inicializado.");
+  }
+
+  Serial.printf("[mDNS] Resolviendo %s...\n", Secrets::MQTT_HOST);
+  host.remove(host.length() - 6);  // ESPmDNS espera el nombre sin ".local".
+  brokerIp = MDNS.queryHost(host, AppConfig::MDNS_QUERY_TIMEOUT_MS);
+  if (brokerIp == IPAddress()) {
+    // lwIP consulta .local desde un puerto UDP efímero y recibe la respuesta por unicast.
+    Serial.println("[mDNS] ESPmDNS sin respuesta; consultando con lwIP.");
+    host += ".local";
+    if (!WiFi.hostByName(host.c_str(), brokerIp)) {
+      Serial.printf("[mDNS] No se encontró una IPv4 para %s.\n", Secrets::MQTT_HOST);
+      return false;
+    }
+  }
+  Serial.printf("[mDNS] %s -> %s\n", Secrets::MQTT_HOST,
+                brokerIp.toString().c_str());
+  return true;
+}
+
+void MqttService::attemptConnection() {
+  IPAddress brokerIp;
+  if (!resolveBroker(brokerIp)) {
+    scheduleNextAttempt();
+    return;
+  }
+
+  Serial.printf("[MQTT] %s a %s:%u...\n",
+                hasConnected_ ? "Reconectando" : "Conectando",
+                brokerIp.toString().c_str(), AppConfig::MQTT_PORT);
+  networkClient_.stop();
+  if (!networkClient_.connect(brokerIp, AppConfig::MQTT_PORT,
+                              AppConfig::MQTT_TCP_CONNECT_TIMEOUT_MS)) {
+    Serial.println("[MQTT] Falló la conexión TCP al broker.");
+    scheduleNextAttempt();
+    return;
+  }
+
+  // El último argumento indica que MQTT reutiliza el socket TCP abierto.
   bool connectedNow = false;
   if (std::strlen(Secrets::MQTT_USERNAME) == 0) {
-    connectedNow = mqttClient_.connect(AppConfig::MQTT_CLIENT_ID);
+    connectedNow = mqttClient_.connect(AppConfig::MQTT_CLIENT_ID, true);
   } else {
     connectedNow = mqttClient_.connect(AppConfig::MQTT_CLIENT_ID,
                                        Secrets::MQTT_USERNAME,
-                                       Secrets::MQTT_PASSWORD);
+                                       Secrets::MQTT_PASSWORD, true);
   }
 
   if (connectedNow) {
     Serial.println("[MQTT] Conectado al broker Mosquitto.");
+    hasConnected_ = true;
     resetBackoff();
     publishStatus("online");
     lastHeartbeatAtMs_ = millis();
