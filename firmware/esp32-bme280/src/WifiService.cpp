@@ -47,7 +47,7 @@ void WifiService::loop() {
     scheduleNextAttempt();
   }
 
-  if (millis() >= nextAttemptAtMs_) {
+  if (static_cast<int32_t>(millis() - nextAttemptAtMs_) >= 0) {
     attemptConnection();
   }
 }

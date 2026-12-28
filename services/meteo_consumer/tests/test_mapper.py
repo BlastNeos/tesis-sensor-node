@@ -30,6 +30,9 @@ def test_maps_bme280_payload_to_env_metrics_row() -> None:
     assert row["temperature_c"] == 22.4
     assert row["humidity_pct"] == 54.2
     assert row["pressure_hpa"] == 971.3
+    assert row["rain_raw"] is None
+    assert row["rain_detected"] is None
+    assert row["battery_voltage_v"] is None
 
     assert row["precipitation_mm"] is None
     assert row["wind_speed_kmh"] is None
@@ -98,6 +101,9 @@ def test_mapper_returns_exact_env_metrics_columns() -> None:
         "temperature_c",
         "humidity_pct",
         "pressure_hpa",
+        "rain_raw",
+        "rain_detected",
+        "battery_voltage_v",
         "precipitation_mm",
         "wind_speed_kmh",
         "wind_direction_deg",

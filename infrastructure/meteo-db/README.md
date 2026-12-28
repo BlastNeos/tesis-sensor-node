@@ -1,5 +1,58 @@
 # Stack meteorológico — ejecución y validación
 
+## Ampliación de env_metrics
+
+En una base vacía, `init_meteo_data.sql` crea las tres columnas opcionales.
+Para una instalación existente, usar [001_environmental_sensors.sql](migrations/001_environmental_sensors.sql).
+La nueva versión del consumer incluye las tres columnas en sus INSERT, incluso
+cuando sólo recibe BME280. Por eso se actualiza primero la base.
+
+1. Preparar una copia de seguridad con restauración verificada. Ensayar el
+   procedimiento sobre una copia aislada, con la misma versión de TimescaleDB
+   y algún chunk ya comprimido. Seleccionar explícitamente la conexión de
+   destino mediante un servicio de libpq configurado por el operador.
+2. Registrar la identidad de la base, la versión, filas por productor, chunks
+   comprimidos y jobs. Comparar un intervalo histórico fijo fuera de la ventana
+   de retención si la adquisición continúa durante la prueba.
+
+   ```sql
+   SELECT current_database(), current_user, extversion
+   FROM pg_extension WHERE extname = 'timescaledb';
+   SELECT producer, count(*), min(time), max(time)
+   FROM public.env_metrics GROUP BY producer ORDER BY producer;
+   SELECT is_compressed, count(*) FROM timescaledb_information.chunks
+   WHERE hypertable_schema = 'public' AND hypertable_name = 'env_metrics'
+   GROUP BY is_compressed;
+   SELECT job_id, proc_name, scheduled, schedule_interval, config
+   FROM timescaledb_information.jobs
+   WHERE hypertable_name = 'env_metrics' OR proc_name = 'policy_refresh_continuous_aggregate';
+   ```
+
+3. En una ventana de baja actividad, desde este directorio y con el rol dueño
+   de la tabla, ejecutar el script una vez por base autorizada. Sustituir
+   `meteo_ensayo` por el servicio de conexión correspondiente tras verificarlo.
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 -d 'service=meteo_ensayo' -f migrations/001_environmental_sensors.sql
+   ```
+
+   La transacción agrega tres columnas anulables sin valores por defecto.
+   TimescaleDB admite esta operación con compresión desde 2.1. Se probó con
+   2.17.2 y PostgreSQL 16. El bloqueo de ALTER TABLE puede detener escrituras
+   brevemente. Si tarda más de 5 s en adquirirlo o detecta tipos incompatibles,
+   la transacción se revierte. Resolver la causa antes de repetir el script.
+   [Compatibilidad de cambios sobre hypertables comprimidas](https://docs.timescale.com/use-timescale/latest/compression/modify-a-schema/)
+
+4. Repetir las consultas iniciales, verificar que las filas históricas tienen
+   las tres métricas en NULL y comprobar la lectura de `env_hourly`. La vista
+   conserva sus agregaciones históricas. Grafana consulta `env_metrics`
+   directamente para lluvia y batería. Validar en el ensayo las tres filas
+   con igual fecha y distintos productores, incluida una reentrega QoS 1.
+5. Actualizar el consumer y luego el dashboard antes de habilitar los sensores.
+   Para volver a la versión anterior, deshabilitar los productores nuevos y
+   recuperar la versión anterior del consumer y del dashboard. Conservar las
+   columnas anulables para preservar las lecturas ya recibidas.
+
 Este directorio contiene la infraestructura necesaria para ejecutar el subsistema meteorológico de la estación StarlinkPI.
 
 El stack integra:

@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import DateTime, Engine, Float, Integer, String, create_engine
+from sqlalchemy import Boolean, DateTime, Engine, Float, Integer, String, create_engine
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -42,6 +42,9 @@ class EnvMetric(Base):
     temperature_c: Mapped[Optional[float]] = mapped_column(Float)
     humidity_pct: Mapped[Optional[float]] = mapped_column(Float)
     pressure_hpa: Mapped[Optional[float]] = mapped_column(Float)
+    rain_raw: Mapped[Optional[int]] = mapped_column(Integer)
+    rain_detected: Mapped[Optional[bool]] = mapped_column(Boolean)
+    battery_voltage_v: Mapped[Optional[float]] = mapped_column(Float)
     precipitation_mm: Mapped[Optional[float]] = mapped_column(Float)
     wind_speed_kmh: Mapped[Optional[float]] = mapped_column(Float)
     wind_direction_deg: Mapped[Optional[int]] = mapped_column(Integer)

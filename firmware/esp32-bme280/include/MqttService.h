@@ -11,11 +11,12 @@ class MqttService {
 
   bool connected();
   bool publishMeasurement(const String& payload);
+  void disconnectForSleep();
 
  private:
   bool resolveBroker(IPAddress& brokerIp);
   void attemptConnection();
-  void publishStatus(const char* status);
+  bool publishStatus(const char* status);
   void scheduleNextAttempt();
   void resetBackoff();
 

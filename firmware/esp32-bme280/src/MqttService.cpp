@@ -34,6 +34,9 @@ void MqttService::loop(bool networkAvailable) {
   }
 
   mqttClient_.loop();
+  if (AppConfig::activityExpired()) {
+    return;
+  }
 
   if (!mqttClient_.connected()) {
     if (static_cast<int32_t>(millis() - nextAttemptAtMs_) >= 0) {
@@ -45,7 +48,9 @@ void MqttService::loop(bool networkAvailable) {
   resetBackoff();
 
   if (millis() - lastHeartbeatAtMs_ >= AppConfig::HEARTBEAT_INTERVAL_MS) {
-    publishStatus("online");
+    if (!publishStatus("online")) {
+      scheduleNextAttempt();
+    }
     lastHeartbeatAtMs_ = millis();
   }
 }
@@ -61,7 +66,7 @@ bool MqttService::publishMeasurement(const String& payload) {
   }
 
   // retained=false: una medición histórica no debe quedar como estado permanente.
-  // qos=1: el broker confirma la recepción al publicador.
+  // MQTT 2.5.3 espera un PUBACK con el mismo identificador de paquete (QoS 1).
   const bool published =
       mqttClient_.publish(sensorTopic_, payload, false, 1);
 
@@ -71,6 +76,7 @@ bool MqttService::publishMeasurement(const String& payload) {
   } else {
     Serial.printf("[MQTT] Falló la publicación. Error=%d\n",
                   static_cast<int>(mqttClient_.lastError()));
+    scheduleNextAttempt();
   }
 
   return published;
@@ -102,6 +108,13 @@ bool MqttService::resolveBroker(IPAddress& brokerIp) {
   host.remove(host.length() - 6);  // ESPmDNS espera el nombre sin ".local".
   brokerIp = MDNS.queryHost(host, AppConfig::MDNS_QUERY_TIMEOUT_MS);
   if (brokerIp == IPAddress()) {
+    // WiFiGeneric::hostByName puede bloquear 15 s esperando la respuesta.
+    // Reservar ese tiempo antes del corte, incluso si queryHost terminó tarde.
+    constexpr uint32_t dnsWaitMs = 15'000;
+    if (AppConfig::DEEP_SLEEP_ENABLED &&
+        (AppConfig::activityExpired() || millis() + dnsWaitMs >= AppConfig::MAX_AWAKE_MS)) {
+      return false;
+    }
     // lwIP consulta .local desde un puerto UDP efímero y recibe la respuesta por unicast.
     Serial.println("[mDNS] ESPmDNS sin respuesta; consultando con lwIP.");
     host += ".local";
@@ -117,7 +130,7 @@ bool MqttService::resolveBroker(IPAddress& brokerIp) {
 
 void MqttService::attemptConnection() {
   IPAddress brokerIp;
-  if (!resolveBroker(brokerIp)) {
+  if (!resolveBroker(brokerIp) || AppConfig::activityExpired()) {
     scheduleNextAttempt();
     return;
   }
@@ -130,6 +143,11 @@ void MqttService::attemptConnection() {
                               AppConfig::MQTT_TCP_CONNECT_TIMEOUT_MS)) {
     Serial.println("[MQTT] Falló la conexión TCP al broker.");
     scheduleNextAttempt();
+    return;
+  }
+
+  if (AppConfig::activityExpired()) {
+    networkClient_.stop();
     return;
   }
 
@@ -146,8 +164,11 @@ void MqttService::attemptConnection() {
   if (connectedNow) {
     Serial.println("[MQTT] Conectado al broker Mosquitto.");
     hasConnected_ = true;
+    if (!publishStatus("online")) {
+      scheduleNextAttempt();
+      return;
+    }
     resetBackoff();
-    publishStatus("online");
     lastHeartbeatAtMs_ = millis();
   } else {
     Serial.printf("[MQTT] Conexión fallida. Error=%d, retorno=%d\n",
@@ -157,11 +178,28 @@ void MqttService::attemptConnection() {
   }
 }
 
-void MqttService::publishStatus(const char* status) {
+bool MqttService::publishStatus(const char* status) {
   const String payload = PayloadBuilder::buildStatus(status);
 
   // retained=true: un nuevo suscriptor puede conocer inmediatamente el último estado.
-  mqttClient_.publish(statusTopic_, payload, true, 1);
+  return mqttClient_.publish(statusTopic_, payload, true, 1);
+}
+
+void MqttService::disconnectForSleep() {
+  if (connected()) {
+    if (publishStatus("sleeping")) {
+      if (!mqttClient_.disconnect()) {
+        Serial.println("[MQTT] Falló DISCONNECT.");
+      }
+    } else {
+      Serial.println("[MQTT] No se confirmó el estado sleeping.");
+    }
+  }
+  networkClient_.stop();
+  if (mdnsStarted_) {
+    MDNS.end();
+    mdnsStarted_ = false;
+  }
 }
 
 void MqttService::scheduleNextAttempt() {
