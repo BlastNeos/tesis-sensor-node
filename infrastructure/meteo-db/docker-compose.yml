@@ -17,6 +17,7 @@ services:
     volumes:
       - meteo_db_data:/var/lib/postgresql/data
       - ./init_meteo_data.sql:/docker-entrypoint-initdb.d/init_meteo_data.sql:ro
+      - ./init_node_power.sql:/docker-entrypoint-initdb.d/init_node_power.sql:ro
     healthcheck:
       test:
         [
@@ -77,6 +78,11 @@ services:
       METEO_DB_NAME: ${METEO_DB_NAME:-meteo_data}
       METEO_DB_USER: ${METEO_DB_USER:-meteo_app}
       METEO_DB_PASSWORD: ${METEO_DB_PASSWORD:-meteo_dev_password}
+
+      # Avisos por Telegram: sólo se usan si se activó el contact point
+      # (infrastructure/grafana/telegram.sh enable).
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     volumes:
       - grafana_data:/var/lib/grafana
       - ../grafana/provisioning:/etc/grafana/provisioning:ro
